@@ -1,0 +1,13 @@
+{
+  "name": "metricraven-deploy-action",
+  "version": "1.0.0",
+  "private": true,
+  "description": "GitHub Action that marks deploys on MetricRaven charts.",
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

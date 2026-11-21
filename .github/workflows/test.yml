@@ -1,0 +1,109 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Unit and end-to-end tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: node --check src/index.js && node --check src/lib.js
+      - run: npm test
+
+  lint:
+    name: Lint workflows and action.yml
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: actionlint
+        run: |
+          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash) 1.7.7
+          ./actionlint -color
+      - name: action.yml has the fields Marketplace needs
+        run: |
+          for key in '^name: ' '^description: ' '^branding:' '^  icon: ' '^  color: ' '^inputs:' '^runs:' '^  using: node' '^  main: src/index.js'; do
+            grep -Eq "$key" action.yml || { echo "action.yml is missing $key"; exit 1; }
+          done
+          desc=$(sed -n 's/^description: //p' action.yml)
+          test ${#desc} -le 125 || { echo "description is ${#desc} characters; keep it under 125"; exit 1; }
+          echo "action.yml OK"
+
+  action:
+    name: Run the action (dry run and mock API)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Dry run
+        id: dry
+        uses: ./
+        with:
+          dry-run: true
+          date: 2026-01-02
+          text: "Test {short_sha} on {ref_name}"
+      - name: Check dry-run outputs
+        env:
+          NOTE_DATE: ${{ steps.dry.outputs.date }}
+          NOTE_TEXT: ${{ steps.dry.outputs.text }}
+          NOTE_ID: ${{ steps.dry.outputs.note-id }}
+        run: |
+          test "$NOTE_DATE" = "2026-01-02"
+          test "$NOTE_TEXT" = "Test ${GITHUB_SHA:0:7} on ${GITHUB_REF_NAME}"
+          test -z "$NOTE_ID"
+
+      - name: Start mock MetricRaven API
+        run: |
+          node test/mock-server.js 8787 "$RUNNER_TEMP/requests.log" &
+          for _ in $(seq 1 20); do curl -s -o /dev/null http://127.0.0.1:8787/ && break; sleep 0.25; done
+
+      - name: Create a note on the mock API
+        id: mock
+        uses: ./
+        with:
+          api-key: ana_sec_test_key
+          api-url: http://127.0.0.1:8787/api/v1
+          environment: production
+          text: "Deployed {short_sha} to {environment}"
+      - name: Check the request and outputs
+        env:
+          NOTE_ID: ${{ steps.mock.outputs.note-id }}
+          NOTE_TEXT: ${{ steps.mock.outputs.text }}
+        run: |
+          test "$NOTE_ID" = "note_0123456789abcdef01234567"
+          test "$NOTE_TEXT" = "Deployed ${GITHUB_SHA:0:7} to production"
+          cat "$RUNNER_TEMP/requests.log"
+          grep -q '"path":"/api/v1/notes"' "$RUNNER_TEMP/requests.log"
+          grep -q '"auth":"Bearer ana_sec_test_key"' "$RUNNER_TEMP/requests.log"
+
+      - name: A rejected key only warns with fail-on-error false
+        id: soft
+        uses: ./
+        with:
+          api-key: ana_sec_wrong
+          api-url: http://127.0.0.1:8787/api/v1
+          fail-on-error: false
+      - name: A rejected key fails the step by default
+        id: hard
+        continue-on-error: true
+        uses: ./
+        with:
+          api-key: ana_sec_wrong
+          api-url: http://127.0.0.1:8787/api/v1
+      - name: Check failure handling
+        env:
+          HARD: ${{ steps.hard.outcome }}
+          SOFT: ${{ steps.soft.outcome }}
+        run: |
+          test "$SOFT" = "success"
+          test "$HARD" = "failure"
