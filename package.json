@@ -5,7 +5,7 @@
   "description": "GitHub Action that marks deploys on MetricRaven charts.",
   "license": "MIT",
   "scripts": {
-    "test": "node --test test/"
+    "test": "node --test test/*.test.js"
   },
   "engines": {
     "node": ">=20"
